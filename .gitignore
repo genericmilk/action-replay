@@ -1,0 +1,4 @@
+.derived/
+build/
+ActionReplay.xcodeproj/xcuserdata/
+.DS_Store
