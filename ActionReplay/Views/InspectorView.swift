@@ -23,11 +23,9 @@ struct InspectorView: View {
                     .lineLimit(3...12)
                 } header: {
                     Text("Comment")
-                } footer: {
-                    Text("Describe the bug or what you expected to see. This is exported with the frame.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
+
+                FrameContextSection(frame: model.currentFrame)
 
                 Section("Annotations") {
                     if model.currentAnnotations.isEmpty {
@@ -52,6 +50,67 @@ struct InspectorView: View {
             .formStyle(.grouped)
         } else {
             ContentUnavailableView("No Video", systemImage: "film", description: Text("Open a video to start annotating."))
+        }
+    }
+}
+
+private struct FrameContextSection: View {
+    @Environment(ProjectModel.self) private var model
+    let frame: Int
+    @State private var seconds = false
+
+    var body: some View {
+        Section {
+            Picker("Units", selection: $seconds) {
+                Text("Frames").tag(false)
+                Text("Seconds").tag(true)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+
+            offsetField("Before", \.beforeFrames, limit: frame)
+            offsetField("After", \.afterFrames, limit: model.lastFrame - frame)
+        } header: {
+            Text("Context")
+        } footer: {
+            if let range = model.frames[frame]?.contextRange(lastFrame: model.lastFrame) {
+                HStack {
+                    Text(verbatim: "Frames \(range.lowerBound)–\(range.upperBound)")
+                        .monospacedDigit()
+                    Spacer()
+                    Button("Reset") { model.setContext(FrameContext(), for: frame) }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Reset frame context")
+                }
+                .font(.caption)
+            }
+        }
+    }
+
+    private func offsetField(_ title: String, _ key: WritableKeyPath<FrameContext, Int>, limit: Int) -> some View {
+        let scale = seconds ? model.fps : 1
+        let value = Binding<Double>(
+            get: { Double(model.frames[frame]?.context?[keyPath: key] ?? 0) / scale },
+            set: { input in
+                guard input.isFinite else { return }
+                var context = model.frames[frame]?.context ?? FrameContext()
+                context[keyPath: key] = Int(min(Double(limit), max(0, input * scale)).rounded())
+                model.setContext(context, for: frame)
+            }
+        )
+        return LabeledContent(title) {
+            HStack(spacing: 6) {
+                TextField(title, value: value, format: .number.grouping(.never).precision(.fractionLength(0...(seconds ? 3 : 0))))
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    .monospacedDigit()
+                    .frame(width: 82)
+                    .id(seconds)
+                Stepper(title, value: value, in: 0...(Double(limit) / scale), step: seconds ? max(0.1, 1 / scale) : 1)
+                    .labelsHidden()
+            }
+            .id(frame)
+            .disabled(limit == 0)
         }
     }
 }

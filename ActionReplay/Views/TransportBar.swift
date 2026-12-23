@@ -100,7 +100,20 @@ struct FilmstripView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.separator))
 
-                ForEach(model.sortedFrames) { note in
+                let notes = model.sortedFrames
+                ForEach(notes) { note in
+                    if let range = note.contextRange(lastFrame: model.lastFrame) {
+                        let frameWidth = width / CGFloat(model.frameCount)
+                        Rectangle()
+                            .fill(.yellow.opacity(note.frameIndex == model.currentFrame ? 0.32 : 0.16))
+                            .overlay(alignment: .bottom) { Rectangle().fill(.yellow).frame(height: 3) }
+                            .frame(width: CGFloat(range.count) * frameWidth, height: height)
+                            .offset(x: CGFloat(range.lowerBound) * frameWidth)
+                            .allowsHitTesting(false)
+                    }
+                }
+
+                ForEach(notes) { note in
                     let x = xPosition(note.frameIndex, width: width)
                     VStack(spacing: 0) {
                         Circle().fill(.yellow).frame(width: 7, height: 7)

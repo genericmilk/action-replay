@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// Top-level export document. Field order is preserved in the output to keep it readable for humans and LLMs.
 struct ExportDocument: Encodable {
     var schema = "action-replay.annotations/v1"
-    var generator = "Action Replay \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")"
+    var generator = "Action Replay \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1")"
     var exportedAt: String
     var guide = ExportGuide()
     var video: ExportVideo
@@ -18,7 +18,7 @@ struct ExportDocument: Encodable {
 struct ExportGuide: Encodable {
     var purpose = "Frames from a recorded video, annotated by a human to point out bugs or behaviour worth investigating. Use the comments, notes and marked regions to understand what is wrong in each frame."
     var coordinates = "Pixel coordinates are in the video's display resolution (video.width × video.height) with the origin at the top-left corner, x increasing to the right and y increasing downwards. 'normalized' values are fractions (0–1) of the width and height."
-    var timing = "frameIndex is zero-based at video.nominalFrameRate. timestampSeconds is the start time of the frame in the video and is authoritative for variable-frame-rate recordings."
+    var timing = "frameIndex is zero-based at video.nominalFrameRate. timestampSeconds is the start time of the frame in the video and is authoritative for variable-frame-rate recordings. Optional context spans startFrame through endFrame inclusive. Markings belong only to their own frame."
     var labels = "Each annotation has a numeric 'label' that is drawn as a numbered badge next to the shape in the annotated still, so you can match the image to the JSON."
     var stills = "Paths in 'stills' are relative to this JSON file. 'raw' is the untouched frame, 'annotated' has the markings burned in."
 }
@@ -44,8 +44,16 @@ struct ExportFrame: Encodable {
     var timestampSeconds: Double
     var timecode: String
     var comment: String?
+    var context: ExportContext?
     var stills: ExportStills?
     var annotations: [ExportAnnotation]
+}
+
+struct ExportContext: Encodable {
+    var startFrame: Int
+    var endFrame: Int
+    var beforeFrames: Int
+    var afterFrames: Int
 }
 
 struct ExportStills: Encodable {
@@ -173,6 +181,10 @@ enum Exporter {
                 timestampSeconds: round4(video.timestamp(forFrame: note.frameIndex)),
                 timecode: Timecode.string(video.timestamp(forFrame: note.frameIndex)),
                 comment: comment.isEmpty ? nil : comment,
+                context: note.contextRange(lastFrame: video.lastFrame).map { range in
+                    ExportContext(startFrame: range.lowerBound, endFrame: range.upperBound,
+                                  beforeFrames: note.frameIndex - range.lowerBound, afterFrames: range.upperBound - note.frameIndex)
+                },
                 stills: stills[note.frameIndex],
                 annotations: annotations
             )
@@ -209,6 +221,9 @@ enum Exporter {
         md += "\(doc.summary.overview) Coordinates are pixels from the top-left of the frame. Machine-readable data is in `annotations.json`; numbered badges in the annotated stills match each annotation's `label`.\n"
         for frame in doc.frames {
             md += "\n## Frame \(frame.frameIndex) · \(frame.timecode)\n\n"
+            if let context = frame.context {
+                md += "Context includes frames \(context.startFrame)–\(context.endFrame).\n\n"
+            }
             if let annotated = frame.stills?.annotated {
                 md += "![Frame \(frame.frameIndex) annotated](\(annotated.replacingOccurrences(of: " ", with: "%20")))\n\n"
             } else if let raw = frame.stills?.raw {

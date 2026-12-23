@@ -1,34 +1,121 @@
 import AppKit
 import AVFoundation
 import SwiftUI
+import VideoToolbox
 
-/// Hosts an `AVPlayerLayer` with no playback chrome. Mouse events pass through to SwiftUI.
-struct PlayerLayerView: NSViewRepresentable {
-    let player: AVPlayer
+/// Keep AVPlayer's clock and audio, but draw decoded video into the window backing
+/// store. A separate AVPlayerLayer can lose a strip of the picture after a seek.
+@MainActor
+final class VideoFrames {
+    let output = AVPlayerItemVideoOutput(outputSettings: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+    ])
+    let transform: CGAffineTransform
+    private var image: CGImage?
 
-    func makeNSView(context: Context) -> PlayerNSView {
-        let view = PlayerNSView()
-        view.playerLayer.player = player
-        return view
+    init(item: AVPlayerItem, transform: CGAffineTransform) {
+        self.transform = transform
+        output.suppressesPlayerRendering = true
+        item.add(output)
     }
 
-    func updateNSView(_ view: PlayerNSView, context: Context) {
-        if view.playerLayer.player !== player { view.playerLayer.player = player }
+    func update(at hostTime: CFTimeInterval) -> Bool {
+        let time = output.itemTime(forHostTime: hostTime)
+        guard time.isNumeric, output.hasNewPixelBuffer(forItemTime: time) else { return false }
+        func makeImage(_ buffer: CVPixelBuffer) -> CGImage? {
+            var result: CGImage?
+            VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &result)
+            return result
+        }
+        let next: CGImage?
+        if #available(macOS 26, *) {
+            next = output.pixelBufferAndDisplayTime(forItemTime: time).pixelBuffer?.withUnsafeBuffer { makeImage($0) }
+        } else {
+            next = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil).flatMap(makeImage)
+        }
+        guard let next else { return false }
+        image = next
+        return true
+    }
+
+    func draw(in context: CGContext, bounds: CGRect) {
+        guard let image else { return }
+        let source = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let oriented = source.applying(transform)
+        guard !oriented.isEmpty else { return }
+        context.saveGState()
+        // Track transforms use top-left coordinates. Quartz draws images bottom-up.
+        context.translateBy(x: bounds.minX, y: bounds.maxY)
+        context.scaleBy(x: bounds.width / oriented.width, y: -bounds.height / oriented.height)
+        context.translateBy(x: -oriented.minX, y: -oriented.minY)
+        context.concatenate(transform)
+        context.translateBy(x: 0, y: source.height)
+        context.scaleBy(x: 1, y: -1)
+        context.draw(image, in: source)
+        context.restoreGState()
     }
 }
 
-final class PlayerNSView: NSView {
-    let playerLayer = AVPlayerLayer()
+struct VideoFrameView: NSViewRepresentable {
+    let frames: VideoFrames
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layer = playerLayer
-        playerLayer.videoGravity = .resizeAspect
-        playerLayer.backgroundColor = NSColor.black.cgColor
+    func makeNSView(context: Context) -> PlayerNSView { PlayerNSView() }
+
+    func updateNSView(_ view: PlayerNSView, context: Context) {
+        view.frames = frames
+    }
+}
+
+final class PlayerNSView: NSView, AVPlayerItemOutputPullDelegate {
+    private var link: CADisplayLink?
+    private var lastUpdate: CFTimeInterval = 0
+    var frames: VideoFrames? {
+        didSet {
+            guard frames !== oldValue else { return }
+            oldValue?.output.setDelegate(nil, queue: nil)
+            frames?.output.setDelegate(self, queue: .main)
+            needsDisplay = true
+            resumeUpdates()
+        }
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        link?.invalidate()
+        link = nil
+        guard window != nil else { return }
+        link = displayLink(target: self, selector: #selector(refresh(_:)))
+        link?.add(to: .main, forMode: .common)
+        resumeUpdates()
+    }
+
+    private func resumeUpdates() {
+        lastUpdate = CACurrentMediaTime()
+        link?.isPaused = false
+    }
+
+    nonisolated func outputMediaDataWillChange(_ sender: AVPlayerItemOutput) {
+        MainActor.assumeIsolated { resumeUpdates() }
+    }
+
+    @objc private func refresh(_ link: CADisplayLink) {
+        guard let frames else { return }
+        if frames.update(at: link.targetTimestamp) {
+            lastUpdate = link.timestamp
+            needsDisplay = true
+        } else if link.timestamp - lastUpdate > 0.25 {
+            // Keep the last complete frame while paused. Wake on playback or a seek.
+            frames.output.requestNotificationOfMediaDataChange(withAdvanceInterval: 0.03)
+            link.isPaused = true
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.setFillColor(NSColor.black.cgColor)
+        context.fill(bounds)
+        frames?.draw(in: context, bounds: bounds)
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
@@ -98,18 +185,21 @@ final class KeyboardController {
         monitor = nil
     }
 
-    private static func handle(_ event: NSEvent, model: ProjectModel) -> Bool {
-        guard let window = event.window, window.sheetParent == nil, window.attachedSheet == nil else { return false }
-        // Let text fields / editors have their keys.
-        if window.firstResponder is NSText { return false }
-        let modifiers = event.modifierFlags.intersection([.command, .control, .option])
-        guard modifiers.isEmpty, model.hasVideo else { return false }
-        let shift = event.modifierFlags.contains(.shift)
+    static func handle(_ event: NSEvent, model: ProjectModel) -> Bool {
+        guard NSApp.modalWindow == nil, let window = event.window,
+              window.sheetParent == nil, window.attachedSheet == nil else { return false }
+        guard model.hasVideo else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let typing = window.firstResponder is NSText
+        // Option-Space also works while typing. Leave ordinary spaces to the text editor.
+        if event.keyCode == 49, modifiers == .option || (!typing && modifiers.subtracting(.shift).isEmpty) {
+            if !event.isARepeat { model.togglePlay() }
+            return true
+        }
+        guard !typing, modifiers.subtracting(.shift).isEmpty else { return false }
+        let shift = modifiers.contains(.shift)
 
         switch event.keyCode {
-        case 49: // space
-            model.togglePlay()
-            return true
         case 123: // ←
             model.step(shift ? -10 : -1)
             return true
@@ -139,6 +229,58 @@ final class KeyboardController {
             return true
         default:
             return false
+        }
+    }
+}
+
+/// Ask before closing the editor even when another window (such as Settings) keeps the app alive.
+struct ProjectWindow: NSViewRepresentable {
+    let model: ProjectModel
+    let isEdited: Bool
+
+    func makeNSView(context: Context) -> WindowObserver {
+        let view = WindowObserver()
+        view.model = model
+        return view
+    }
+
+    func updateNSView(_ view: WindowObserver, context: Context) {
+        view.window?.isDocumentEdited = isEdited
+    }
+
+    final class WindowObserver: NSView, NSWindowDelegate {
+        weak var model: ProjectModel?
+        private weak var original: NSWindowDelegate?
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if model?.editorWindow === window { model?.editorWindow = nil }
+            if let window, window.delegate === self { window.delegate = original }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, window.delegate !== self else { return }
+            model?.editorWindow = window
+            original = window.delegate
+            window.delegate = self
+            window.isDocumentEdited = model?.hasUnsavedChanges ?? false
+        }
+
+        func windowShouldClose(_ sender: NSWindow) -> Bool {
+            guard let model, !model.isLoading, original?.windowShouldClose?(sender) != false else { return false }
+            guard model.confirmLeavingProject() else { return false }
+            model.closeProject()
+            return true
+        }
+
+        // Keep SwiftUI's window management, including its other delegate callbacks.
+        override func responds(to selector: Selector!) -> Bool {
+            super.responds(to: selector) || original?.responds(to: selector) == true
+        }
+
+        override func forwardingTarget(for selector: Selector!) -> Any? {
+            original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
         }
     }
 }

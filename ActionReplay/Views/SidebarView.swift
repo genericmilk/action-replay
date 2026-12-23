@@ -4,11 +4,34 @@ struct SidebarView: View {
     @Environment(ProjectModel.self) private var model
 
     var body: some View {
+        VStack(spacing: 0) {
+            frameList
+            if model.hasVideo, !model.frames.isEmpty {
+                Divider()
+                HStack {
+                    Text(verbatim: "\(model.frames.count) frame\(model.frames.count == 1 ? "" : "s") · \(model.totalAnnotationCount) annotation\(model.totalAnnotationCount == 1 ? "" : "s")")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Clear All…", role: .destructive) { model.confirmClearAllFrames() }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .fixedSize()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(.bar)
+            }
+        }
+    }
+
+    private var frameList: some View {
         let selection = Binding<Int?>(
             get: { model.frames[model.currentFrame] != nil ? model.currentFrame : nil },
             set: { if let frame = $0 { model.jump(toFrame: frame) } }
         )
-        List(selection: selection) {
+        return List(selection: selection) {
             if !model.frames.isEmpty {
                 Section("Annotated Frames") {
                     ForEach(model.sortedFrames) { note in
@@ -34,15 +57,6 @@ struct SidebarView: View {
                          ? "Swipe with two fingers on the video to find a frame, then draw on it."
                          : "Open a video to get started.")
                 }
-            }
-        }
-        .safeAreaInset(edge: .bottom) {
-            if model.hasVideo, !model.frames.isEmpty {
-                Text(verbatim: "\(model.frames.count) frame\(model.frames.count == 1 ? "" : "s") · \(model.totalAnnotationCount) annotation\(model.totalAnnotationCount == 1 ? "" : "s")")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
             }
         }
     }
@@ -76,6 +90,13 @@ private struct FrameRow: View {
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                if let range = note.contextRange(lastFrame: model.lastFrame) {
+                    Label("\(range.lowerBound)–\(range.upperBound)", systemImage: "film")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .accessibilityLabel("Context from frame \(range.lowerBound) to \(range.upperBound)")
+                }
                 if !note.comment.isEmpty {
                     Text(note.comment)
                         .font(.caption)

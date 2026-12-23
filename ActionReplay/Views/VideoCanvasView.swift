@@ -4,18 +4,21 @@ import SwiftUI
 /// The video stage: frame display, annotation drawing, and two-finger scrubbing.
 struct VideoCanvasView: View {
     @Environment(ProjectModel.self) private var model
+    @Environment(\.displayScale) private var displayScale
     @State private var pointerDown = false
     @State private var hudVisible = false
 
     var body: some View {
         GeometryReader { geo in
-            let rect = model.videoRect(in: geo.size)
+            let rect = model.videoRect(in: geo.size, displayScale: displayScale)
             ZStack(alignment: .topLeading) {
                 Color.black
 
-                PlayerLayerView(player: model.player)
-                    .frame(width: rect.width, height: rect.height)
-                    .offset(x: rect.minX, y: rect.minY)
+                if let frames = model.videoFrames {
+                    VideoFrameView(frames: frames)
+                        .frame(width: rect.width, height: rect.height)
+                        .position(x: rect.midX, y: rect.midY)
+                }
 
                 Canvas { ctx, _ in
                     let renderer = AnnotationRenderer(videoSize: model.videoSize, rect: rect)

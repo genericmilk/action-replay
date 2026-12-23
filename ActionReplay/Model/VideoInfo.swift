@@ -11,6 +11,7 @@ struct VideoInfo {
     var frameCount: Int
     /// Display size in pixels (the track's natural size with its transform applied).
     var size: CGSize
+    var preferredTransform: CGAffineTransform = .identity
 
     enum LoadError: LocalizedError {
         case noVideoTrack(URL)
@@ -50,7 +51,8 @@ struct VideoInfo {
             duration: seconds,
             fps: fps,
             frameCount: max(1, Int((seconds * fps).rounded(.down))),
-            size: CGSize(width: abs(displaySize.width), height: abs(displaySize.height))
+            size: CGSize(width: abs(displaySize.width), height: abs(displaySize.height)),
+            preferredTransform: transform
         )
     }
 
@@ -65,8 +67,10 @@ struct VideoInfo {
     }
 }
 
-/// Autosaved sessions in `~/Library/Application Support/Action Replay/Sessions/`, one JSON file per video.
+/// The open editor answers MCP requests in memory. Only explicit saves go in Sessions.
 enum SessionStore {
+    static let livePortName = "app.actionreplay.editor.v1." + SHA256Digest.hex(Data(NSHomeDirectory().utf8), bytes: 12)
+
     static var directory: URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appending(path: "Action Replay/Sessions", directoryHint: .isDirectory)
@@ -78,31 +82,32 @@ enum SessionStore {
         return dir.appending(path: "\(digest).json")
     }
 
-    static func load(for video: URL) -> [Int: FrameNote] {
-        guard let url = url(for: video),
-              let data = try? Data(contentsOf: url),
-              let session = try? JSONDecoder().decode(SessionFile.self, from: data)
-        else { return [:] }
-        return frameMap(session.frames)
-    }
-
-    static func save(_ frames: [FrameNote], for video: URL) {
+    static func save(_ frames: [FrameNote], for video: URL, project: URL) {
         guard let url = url(for: video) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let session = SessionFile(videoPath: video.path, frames: frames)
+        let session = SessionFile(videoPath: video.path, frames: frames, projectPath: project.path)
         if let data = try? JSONEncoder().encode(session) {
             try? data.write(to: url, options: .atomic)
         }
+    }
+
+    /// Permanently deletes all snapshots, including legacy autosaves.
+    static func deleteAll() throws {
+        guard let directory, FileManager.default.fileExists(atPath: directory.path) else { return }
+        try FileManager.default.removeItem(at: directory)
     }
 
     static func frameMap(_ frames: [FrameNote]) -> [Int: FrameNote] {
         Dictionary(frames.map { ($0.frameIndex, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
-    struct Entry {
-        var file: URL
+    struct Entry: Codable {
         var session: SessionFile
         var modified: Date
+        var isOpen = false
+        var hasUnsavedChanges = false
+
+        var videoURL: URL { URL(fileURLWithPath: session.videoPath) }
     }
 
     /// Every readable session, most recently saved first.
@@ -118,7 +123,7 @@ enum SessionStore {
                       let session = try? JSONDecoder().decode(SessionFile.self, from: data)
                 else { return nil }
                 let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-                return Entry(file: file, session: session, modified: modified)
+                return Entry(session: session, modified: modified)
             }
             .sorted { $0.modified > $1.modified }
     }

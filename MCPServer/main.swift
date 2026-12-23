@@ -1,7 +1,7 @@
 // action-replay-mcp — a Model Context Protocol server (stdio) that lets AI agents read Action Replay sessions:
 // the frames a human marked up, their comments and notes, and the frame images with the markings burned in.
 //
-// It reads the app's autosaved sessions directly, so it works whether or not the app is running.
+// It reads the open editor on demand and can still read saved snapshots when the app is closed.
 // Shipped inside the app at `Action Replay.app/Contents/MacOS/action-replay-mcp`.
 
 import AppKit
@@ -97,8 +97,8 @@ struct Arguments {
         guard let value = raw[key], !(value is NSNull) else { return nil }
         if let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() {
             let d = n.doubleValue
-            guard d.isFinite, d == d.rounded() else { throw ToolError("“\(key)” must be a whole number.") }
-            return Int(d)
+            guard let integer = Int(exactly: d) else { throw ToolError("“\(key)” must be a whole number.") }
+            return integer
         }
         if let s = value as? String, let n = Int(s) { return n }
         throw ToolError("“\(key)” must be a whole number.")
@@ -123,6 +123,7 @@ struct Arguments {
 struct ResolvedSession {
     var videoURL: URL
     var frames: [FrameNote]
+    var projectPath: String?
 
     var annotatedFrames: [FrameNote] {
         frames.filter { !$0.isEmpty }.sorted { $0.frameIndex < $1.frameIndex }
@@ -133,37 +134,70 @@ struct ResolvedSession {
 final class Library {
     private var videos: [URL: (asset: AVURLAsset, info: VideoInfo)] = [:]
 
-    /// Finds the session for `video` (a path or a bare file name), or the most recently edited annotated session.
+    /// Query on every call, including calls made by a helper started before the app.
+    private func liveSession() throws -> SessionStore.Entry? {
+        guard let port = CFMessagePortCreateRemote(nil, SessionStore.livePortName as CFString) else { return nil }
+        var reply: Unmanaged<CFData>?
+        let status = CFMessagePortSendRequest(port, 1, nil, 1, 2, "ActionReplayReply" as CFString, &reply)
+        guard status == kCFMessagePortSuccess, let data = reply?.takeRetainedValue() else {
+            throw ToolError("Action Replay didn’t respond. Retry to get the latest annotations.")
+        }
+        do {
+            return try JSONDecoder().decode(SessionStore.Entry?.self, from: data as Data)
+        } catch {
+            throw ToolError("Couldn’t read the open project from Action Replay.")
+        }
+    }
+
+    /// Even an empty editor supersedes a saved copy of the same video.
+    func sessions() throws -> [SessionStore.Entry] {
+        let live = try liveSession()
+        let saved = SessionStore.all()
+        guard let live else { return saved }
+        let current = live.videoURL.resolvingSymlinksInPath()
+        return [live] + saved.filter { $0.videoURL.resolvingSymlinksInPath() != current }
+    }
+
     func session(_ video: String?) throws -> ResolvedSession {
-        let entries = SessionStore.all()
+        let live = try liveSession()
+        func resolve(_ entry: SessionStore.Entry) -> ResolvedSession {
+            ResolvedSession(videoURL: entry.videoURL, frames: entry.session.frames,
+                            projectPath: entry.isOpen ? nil : entry.session.projectPath)
+        }
+
         guard let video else {
-            guard let entry = entries.first(where: { $0.session.frames.contains { !$0.isEmpty } }) else {
-                throw ToolError("There are no annotated videos yet. Open a screen recording in Action Replay and mark up the frames that show the problem.")
+            if let live { return resolve(live) }
+            guard let saved = SessionStore.all().first(where: { $0.session.frames.contains { !$0.isEmpty } }) else {
+                throw ToolError("Open a recording in Action Replay or specify a video path.")
             }
-            return ResolvedSession(videoURL: URL(fileURLWithPath: entry.session.videoPath), frames: entry.session.frames)
+            return resolve(saved)
         }
 
         let expanded = (video as NSString).expandingTildeInPath
         if expanded.hasPrefix("/") {
             let url = URL(fileURLWithPath: expanded).standardizedFileURL
-            let frames = SessionStore.load(for: url)
-            if !frames.isEmpty { return ResolvedSession(videoURL: url, frames: Array(frames.values)) }
-            if let entry = entries.first(where: { URL(fileURLWithPath: $0.session.videoPath).resolvingSymlinksInPath() == url.resolvingSymlinksInPath() }) {
-                return ResolvedSession(videoURL: URL(fileURLWithPath: entry.session.videoPath), frames: entry.session.frames)
+            let target = url.resolvingSymlinksInPath()
+            if let live, live.videoURL.resolvingSymlinksInPath() == target { return resolve(live) }
+            if let saved = SessionStore.all().first(where: { $0.videoURL.resolvingSymlinksInPath() == target }) {
+                return resolve(saved)
             }
             guard FileManager.default.fileExists(atPath: url.path) else { throw ToolError("No video at \(url.path).") }
             return ResolvedSession(videoURL: url, frames: [])
         }
 
-        let matches = entries.filter {
-            let url = URL(fileURLWithPath: $0.session.videoPath)
-            return url.lastPathComponent.caseInsensitiveCompare(video) == .orderedSame
-                || url.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(video) == .orderedSame
+        func matches(_ entry: SessionStore.Entry) -> Bool {
+            entry.videoURL.lastPathComponent.caseInsensitiveCompare(video) == .orderedSame
+                || entry.videoURL.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(video) == .orderedSame
         }
-        guard let entry = matches.first else {
+        if let live, matches(live) { return resolve(live) }
+        guard let saved = SessionStore.all().first(where: matches) else {
             throw ToolError("No Action Replay session for a video named “\(video)”. Call list_sessions to see the available videos.")
         }
-        return ResolvedSession(videoURL: URL(fileURLWithPath: entry.session.videoPath), frames: entry.session.frames)
+        // A saved alias may refer to the same recording under a different name.
+        if let live, live.videoURL.resolvingSymlinksInPath() == saved.videoURL.resolvingSymlinksInPath() {
+            return resolve(live)
+        }
+        return resolve(saved)
     }
 
     func video(_ url: URL) async throws -> (asset: AVURLAsset, info: VideoInfo) {
@@ -204,20 +238,21 @@ final class Server {
 
     static let supportedVersions = ["2025-06-18", "2025-03-26", "2024-11-05"]
 
-    nonisolated static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+    nonisolated static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.1"
 
     static let instructions = """
     Action Replay is a macOS app where a person scrubs through a screen recording frame by frame and marks up \
     the frames that show a bug (circles, boxes, arrows, freehand and text), with a comment per frame and a note \
-    per marking. Use these tools to see exactly what they pointed at. Start with get_annotations (it defaults to \
-    the most recently edited video), then call get_frame_image for the frames you need to look at. Coordinates \
+    per marking. Start with get_annotations to read the open project, including unsaved edits. \
+    If no video is open, tools default to the most recently saved annotated video. \
+    Use get_frameset with a note's frameIndex to see the sequence covered by its context, or get_frame_image for one frame. Coordinates \
     are pixels in the video's display resolution with the origin at the top-left; each marking's `label` matches \
     the numbered badge drawn on the annotated image.
     """
 
     let videoProperty: [String: Any] = [
         "type": "string",
-        "description": "The video's full path, or just its file name. Omit it to use the most recently edited annotated video.",
+        "description": "The video's full path, or just its file name. Defaults to the open video, including unsaved edits, then the most recently saved annotated video.",
     ]
 
     var tools: [[String: Any]] {
@@ -225,11 +260,11 @@ final class Server {
             [
                 "name": "list_sessions",
                 "title": "List annotated videos",
-                "description": "Lists the videos the user has marked up in Action Replay, most recently edited first, with how many frames and markings each has.",
+                "description": "Lists annotated videos with the open project first, including unsaved changes, followed by saved sessions in most recently saved order.",
                 "inputSchema": [
                     "type": "object",
                     "properties": [
-                        "include_empty": ["type": "boolean", "description": "Also list videos that were opened but have no annotations. Default false."],
+                        "include_empty": ["type": "boolean", "description": "Also list open or saved videos with no annotations. Default false."],
                     ],
                 ],
                 "annotations": ["readOnlyHint": true, "openWorldHint": false],
@@ -237,13 +272,30 @@ final class Server {
             [
                 "name": "get_annotations",
                 "title": "Get annotations",
-                "description": "Returns everything the user marked on a video as JSON (schema action-replay.annotations/v1, the same as the app's ⌘E export): per frame its index, timestamp, comment and markings with type, colour, note, a plain-English description and pixel geometry. Set include_images to also get the annotated frame images.",
+                "description": "Returns everything the user marked on a video as JSON (schema action-replay.annotations/v1, the same as the app's ⌘E export): per frame its index, timestamp, comment, optional context range and markings with type, colour, note, a plain-English description and pixel geometry. Set include_images to also get the annotated frame images.",
                 "inputSchema": [
                     "type": "object",
                     "properties": [
                         "video": videoProperty,
                         "include_images": ["type": "boolean", "description": "Attach the annotated image of each marked frame (up to 8). Default false."],
                         "max_image_size": ["type": "integer", "description": "Longest side of attached images in pixels. Default 1280."],
+                    ],
+                ],
+                "annotations": ["readOnlyHint": true, "openWorldHint": false],
+            ],
+            [
+                "name": "get_frameset",
+                "title": "Get a frame note and its context",
+                "description": "Returns all notes and markings in a note's inclusive context range, followed by up to 8 images in time order. Longer ranges are sampled to include both ends and the note. For every frame, pass start_frame beginning at startFrame, then follow nextStartFrame. A note without context returns one frame.",
+                "inputSchema": [
+                    "type": "object",
+                    "required": ["frame"],
+                    "properties": [
+                        "video": videoProperty,
+                        "frame": ["type": "integer", "minimum": 0, "description": "The note's frameIndex from get_annotations."],
+                        "start_frame": ["type": "integer", "minimum": 0, "description": "First image of a consecutive page, within the context range. Keep frame set to the original note."],
+                        "annotated": ["type": "boolean", "description": "Draw each frame's own markings. Default true."],
+                        "max_size": ["type": "integer", "minimum": 1, "maximum": 1568, "description": "Longest side of each JPEG in pixels. Default 1024."],
                     ],
                 ],
                 "annotations": ["readOnlyHint": true, "openWorldHint": false],
@@ -358,8 +410,9 @@ final class Server {
 
     private func call(_ name: String, _ args: Arguments) async throws -> [[String: Any]] {
         switch name {
-        case "list_sessions": return listSessions(args)
+        case "list_sessions": return try listSessions(args)
         case "get_annotations": return try await getAnnotations(args)
+        case "get_frameset": return try await getFrameset(args)
         case "get_frame_image": return try await getFrameImage(args)
         case "open_in_app": return try await openInApp(args)
         default: throw RPCError(code: -32602, message: "Unknown tool: \(name)")
@@ -368,17 +421,19 @@ final class Server {
 
     // MARK: list_sessions
 
-    private func listSessions(_ args: Arguments) -> [[String: Any]] {
+    private func listSessions(_ args: Arguments) throws -> [[String: Any]] {
         let includeEmpty = args.bool("include_empty") ?? false
         let formatter = ISO8601DateFormatter()
-        let rows: [[String: Any]] = SessionStore.all().compactMap { entry in
+        let rows: [[String: Any]] = try library.sessions().compactMap { entry in
             let frames = entry.session.frames.filter { !$0.isEmpty }.sorted { $0.frameIndex < $1.frameIndex }
             if frames.isEmpty && !includeEmpty { return nil }
-            let url = URL(fileURLWithPath: entry.session.videoPath)
+            let url = entry.videoURL
             return [
                 "video": url.path,
                 "fileName": url.lastPathComponent,
                 "videoExists": FileManager.default.fileExists(atPath: url.path),
+                "isOpen": entry.isOpen,
+                "hasUnsavedChanges": entry.hasUnsavedChanges,
                 "lastEdited": formatter.string(from: entry.modified),
                 "annotatedFrameCount": frames.count,
                 "annotationCount": frames.reduce(0) { $0 + $1.annotations.count },
@@ -386,7 +441,7 @@ final class Server {
             ]
         }
         guard !rows.isEmpty else {
-            return [Content.text("No annotated videos yet. The user can open a screen recording in Action Replay and mark up the frames that show the problem.")]
+            return [Content.text("No matching videos. Open a recording in Action Replay and mark a frame, or use include_empty to list unmarked videos.")]
         }
         let data = (try? JSONSerialization.data(withJSONObject: rows, options: [.prettyPrinted, .withoutEscapingSlashes, .sortedKeys])) ?? Data()
         return [Content.text(String(decoding: data, as: UTF8.self))]
@@ -399,7 +454,7 @@ final class Server {
         let info = try await library.video(session.videoURL).info
         let frames = session.annotatedFrames
         var doc = Exporter.document(video: info, frames: frames)
-        doc.guide.stills = "Frame images are not embedded in this JSON. Call get_frame_image with this video and a frameIndex to see a frame, annotated or raw."
+        doc.guide.stills = "Call get_frame_image for a single image or get_frameset with frame set to the note's frameIndex for the sequence in its context range."
         let json = String(decoding: try Exporter.jsonData(doc), as: UTF8.self)
 
         var content = [Content.text(json)]
@@ -414,6 +469,70 @@ final class Server {
         }
         if frames.count > limit {
             content.append(Content.text("\(frames.count - limit) more annotated frame(s) not attached; call get_frame_image for them."))
+        }
+        return content
+    }
+
+    // MARK: get_frameset
+
+    private struct Frameset: Encodable {
+        var video: ExportVideo
+        var anchorFrame: Int
+        var startFrame: Int
+        var endFrame: Int
+        var sampled: Bool
+        var nextStartFrame: Int?
+        var imageFrames: [Int]
+        var notes: [ExportFrame]
+    }
+
+    private func getFrameset(_ args: Arguments) async throws -> [[String: Any]] {
+        guard let frame = try args.int("frame") else { throw ToolError("Pass a note's frameIndex as frame.") }
+        let maxSize = try args.int("max_size") ?? 1024
+        guard (1...1568).contains(maxSize) else { throw ToolError("max_size must be 1–1568.") }
+        let annotated = args.bool("annotated") ?? true
+        let session = try library.session(args.string("video"))
+        let info = try await library.video(session.videoURL).info
+        let notes = SessionStore.frameMap(session.annotatedFrames)
+        guard (0...info.lastFrame).contains(frame), let anchor = notes[frame] else {
+            throw ToolError("No note at frame \(frame). Call get_annotations to find a frameIndex.")
+        }
+        let range = anchor.contextRange(lastFrame: info.lastFrame) ?? frame...frame
+        let limit = 8
+        let indices: [Int]
+        var next: Int?
+        let start = try args.int("start_frame")
+        if let start {
+            guard range.contains(start) else {
+                throw ToolError("start_frame must be within frames \(range.lowerBound)–\(range.upperBound).")
+            }
+            indices = Array((start...range.upperBound).prefix(limit))
+            if let last = indices.last, last < range.upperBound { next = last + 1 }
+        } else if range.count <= limit {
+            indices = Array(range)
+        } else {
+            // Keep the endpoints and swap the closest interior sample for the exact note.
+            let stride = Double(range.count - 1) / Double(limit - 1)
+            var samples = (0..<limit).map { range.lowerBound + Int((Double($0) * stride).rounded()) }
+            if !samples.contains(frame) {
+                let closest = Int((Double(frame - range.lowerBound) / stride).rounded())
+                samples[min(limit - 2, max(1, closest))] = frame
+            }
+            indices = samples
+        }
+
+        let doc = Exporter.document(video: info, frames: notes.values.filter { range.contains($0.frameIndex) })
+        let result = Frameset(video: doc.video, anchorFrame: frame, startFrame: range.lowerBound,
+                              endFrame: range.upperBound, sampled: start == nil && range.count > limit,
+                              nextStartFrame: next, imageFrames: indices, notes: doc.frames)
+        var content = [Content.text(String(decoding: try OrderedJSONEncoder().encode(result), as: UTF8.self))]
+        for index in indices {
+            let marks = annotated ? notes[index]?.annotations : nil
+            let full = try await library.image(session.videoURL, frame: index, annotations: marks)
+            let image = downscale(full, maxSide: maxSize)
+            let time = Timecode.string(info.timestamp(forFrame: index))
+            content.append(Content.text("Frame \(index) · \(time)" + (index == frame ? " · anchor" : "")))
+            content.append(Content.image(try ImageEncoding.jpeg.encode(image), mimeType: ImageEncoding.jpeg.mimeType))
         }
         return content
     }
@@ -454,6 +573,9 @@ final class Server {
             caption += "\nImage is \(image.width)×\(image.height); the video is \(full.width)×\(full.height). Multiply image coordinates by \(String(format: "%.4g", factor)) to get video pixels."
         }
         if let note, let exported = Exporter.document(video: info, frames: [note]).frames.first {
+            if let context = exported.context {
+                caption += "\nContext: frames \(context.startFrame)–\(context.endFrame) (get_frameset with frame \(frame))."
+            }
             if let comment = exported.comment { caption += "\n\nComment: \(comment)" }
             if !exported.annotations.isEmpty {
                 caption += "\n\nMarkings:\n" + exported.annotations.map { "\($0.label). \($0.description)" }.joined(separator: "\n")
@@ -476,7 +598,10 @@ final class Server {
         var components = URLComponents()
         components.scheme = "actionreplay"
         components.host = "open"
-        components.queryItems = [URLQueryItem(name: "path", value: session.videoURL.path)]
+        // Reopen the saved project when available. Opening its raw video would create
+        // a blank editor and hide the very notes the agent is showing.
+        let project = session.projectPath.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
+        components.queryItems = [URLQueryItem(name: "path", value: project ?? session.videoURL.path)]
         let frame = try args.int("frame")
         if let frame { components.queryItems?.append(URLQueryItem(name: "frame", value: String(max(0, frame)))) }
         guard let url = components.url else { throw ToolError("Couldn’t build the link to open the video.") }
@@ -516,7 +641,7 @@ if CommandLine.arguments.contains("--help") || CommandLine.arguments.contains("-
     Add it to Claude Code:
       claude mcp add action-replay -- "\(CommandLine.arguments[0])"
 
-    Tools: list_sessions, get_annotations, get_frame_image, open_in_app.
+    Tools: list_sessions, get_annotations, get_frameset, get_frame_image, open_in_app.
     """)
     exit(0)
 }

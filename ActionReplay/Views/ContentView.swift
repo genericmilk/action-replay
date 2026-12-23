@@ -20,8 +20,9 @@ struct ContentView: View {
             InspectorView()
                 .inspectorColumnWidth(min: 250, ideal: 290, max: 420)
         }
+        .background(ProjectWindow(model: model, isEdited: model.hasUnsavedChanges))
         .toolbar { toolbarContent }
-        .navigationTitle(model.videoURL?.lastPathComponent ?? "Action Replay")
+        .navigationTitle(model.documentName ?? "Action Replay")
         .navigationSubtitle(model.hasVideo ? "Frame \(model.currentFrame) · \(Timecode.string(model.currentTimestamp))" : "")
         .sheet(isPresented: $model.showExportSheet) {
             ExportSheet()
@@ -43,10 +44,9 @@ struct ContentView: View {
         }
         .onDisappear {
             keyboard.uninstall()
-            model.saveNow()
         }
         .dropDestination(for: URL.self) { urls, _ in
-            guard let url = urls.first(where: { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .movie) ?? false }) ?? urls.first else {
+            guard let url = urls.first(where: { ProjectFile.isProject($0) || UTType(filenameExtension: $0.pathExtension)?.conforms(to: .movie) ?? false }) ?? urls.first else {
                 return false
             }
             model.open(url)
@@ -75,9 +75,19 @@ struct ContentView: View {
             Button {
                 model.presentOpenPanel()
             } label: {
-                Label("Open Video", systemImage: "film.stack")
+                Label("Open", systemImage: "film.stack")
             }
-            .help("Open a video (⌘O)")
+            .help("Open a video or project (⌘O)")
+        }
+
+        ToolbarItem(placement: .navigation) {
+            Button {
+                model.saveProject()
+            } label: {
+                Label("Save Project", systemImage: "square.and.arrow.down")
+            }
+            .help("Save as a project you can reopen later (⌘S)")
+            .disabled(!model.hasVideo)
         }
 
         ToolbarItem(placement: .principal) {
@@ -173,19 +183,71 @@ private struct EmptyStateView: View {
             if isLoading {
                 ProgressView("Opening…")
             } else {
-                ContentUnavailableView {
-                    Label("Open a Recording", systemImage: "film")
-                } description: {
-                    Text("Drop a screen recording here, swipe through it with two fingers, and mark up the frames that show the bug.")
-                } actions: {
-                    Button("Open Video…") { model.presentOpenPanel() }
-                        .buttonStyle(.borderedProminent)
+                VStack(spacing: 0) {
+                    ContentUnavailableView {
+                        Label("Open a Recording", systemImage: "film")
+                    } description: {
+                        Text("Drop a screen recording here, swipe through it with two fingers, and mark up the frames that show the bug.")
+                    } actions: {
+                        HStack {
+                            Button("New Project…") { model.newProject() }
+                                .buttonStyle(.bordered)
+                            Button("Open…") { model.presentOpenPanel() }
+                                .buttonStyle(.borderedProminent)
+                        }
                         .controlSize(.large)
+                    }
+                    if !model.recentURLs.isEmpty {
+                        RecentFilesList()
+                            .padding(.bottom, 32)
+                    }
                 }
             }
             if isDropTargeted { DropHighlight() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct RecentFilesList: View {
+    @Environment(ProjectModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Recent")
+                .font(.headline)
+                .padding(.leading, 8)
+                .padding(.bottom, 4)
+            ForEach(model.recentURLs.prefix(5), id: \.self) { url in
+                Button { model.open(url) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: ProjectFile.isProject(url) ? "pencil.and.scribble" : "film")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(url.deletingPathExtension().lastPathComponent)
+                                .lineLimit(1)
+                            Text((url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer(minLength: 0)
+                        Text(ProjectFile.isProject(url) ? "Project" : "Video")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: 420)
+        .padding(.horizontal, 20)
+        .onAppear { model.refreshRecents() }
     }
 }
 

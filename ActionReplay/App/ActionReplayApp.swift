@@ -26,16 +26,28 @@ struct ActionReplayApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var liveSessionPort: CFMessagePort?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        liveSessionPort = LiveSessionServer.start()
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first, let (video, frame) = Self.target(of: url) else { return }
         MainActor.assumeIsolated {
             NSApp.activate()
-            NSApp.windows.first { $0.isVisible == false && $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
-            ProjectModel.shared.open(video, frame: frame)
+            let model = ProjectModel.shared
+            model.editorWindow?.makeKeyAndOrderFront(nil)
+            // Showing the current video via MCP must never start a new, blank project.
+            if !url.isFileURL, video.standardizedFileURL == model.videoURL?.standardizedFileURL {
+                if let frame { model.jump(toFrame: frame) }
+                return
+            }
+            model.open(video, frame: frame)
         }
     }
 
-    /// A video file, or `actionreplay://open?path=<video>&frame=<n>` (sent by the MCP helper's `open_in_app`).
+    /// A video or project file, or `actionreplay://open?path=<video>&frame=<n>` (sent by the MCP helper's `open_in_app`).
     private static func target(of url: URL) -> (URL, Int?)? {
         if url.isFileURL { return (url, nil) }
         guard url.scheme?.lowercased() == "actionreplay",
@@ -46,12 +58,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return (URL(fileURLWithPath: path), frame)
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !ProjectModel.shared.isLoading
+    }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        MainActor.assumeIsolated {
-            ProjectModel.shared.saveNow()
-        }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        ProjectModel.shared.confirmLeavingProject() ? .terminateNow : .terminateCancel
     }
 }
 
@@ -60,11 +72,39 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("Open Video…") { model.presentOpenPanel() }
+            Button("New Project…") { model.newProject() }
+                .keyboardShortcut("n")
+                .disabled(model.isLoading)
+            Button("New Project from Current Video") { model.newProject(for: model.videoURL) }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(!model.hasVideo || model.isLoading)
+            Divider()
+            Button("Open…") { model.presentOpenPanel() }
                 .keyboardShortcut("o")
+                .disabled(model.isLoading)
+            Menu("Open Recent") {
+                ForEach(model.recentURLs, id: \.self) { url in
+                    Button(url.lastPathComponent) { model.open(url) }
+                }
+                Divider()
+                Button("Clear Menu") { model.clearRecents() }
+                    .disabled(model.recentURLs.isEmpty)
+            }
+        }
+
+        CommandGroup(after: .appSettings) {
+            Button("Clear All Data and Reset…") { model.confirmAndResetAllData() }
+                .disabled(model.isLoading)
         }
 
         CommandGroup(replacing: .saveItem) {
+            Button(model.projectURL == nil ? "Save Project…" : "Save Project") { model.saveProject() }
+                .keyboardShortcut("s")
+                .disabled(!model.hasVideo)
+            Button("Save Project As…") { model.saveProject(asNew: true) }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(!model.hasVideo)
+            Divider()
             Button("Export Annotations…") { model.showExportSheet = true }
                 .keyboardShortcut("e")
                 .disabled(model.frames.isEmpty)
@@ -82,6 +122,7 @@ struct AppCommands: Commands {
 
         CommandMenu("Frame") {
             Button(model.isPlaying ? "Pause" : "Play") { model.togglePlay() }
+                .keyboardShortcut(.space, modifiers: .option)
                 .disabled(!model.hasVideo)
             Divider()
             Button("Next Frame") { model.step(1) }
@@ -107,6 +148,8 @@ struct AppCommands: Commands {
             Button("Clear Frame Annotations", role: .destructive) { model.clearFrame(model.currentFrame) }
                 .keyboardShortcut(.delete, modifiers: [.command, .shift])
                 .disabled(model.currentNote == nil)
+            Button("Clear All Annotated Frames…", role: .destructive) { model.confirmClearAllFrames() }
+                .disabled(!model.canClearAllFrames)
         }
 
         CommandMenu("Annotate") {

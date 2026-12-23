@@ -175,25 +175,50 @@ struct Annotation: Identifiable, Codable, Hashable {
     }
 }
 
+/// Offsets exclude the note itself. Changing display units never changes the selected frames.
+struct FrameContext: Codable, Hashable {
+    var beforeFrames = 0
+    var afterFrames = 0
+
+    var isEmpty: Bool { beforeFrames <= 0 && afterFrames <= 0 }
+
+    func clamped(around frame: Int, lastFrame: Int) -> FrameContext {
+        guard (0...lastFrame).contains(frame) else { return FrameContext() }
+        return FrameContext(
+            beforeFrames: min(frame, max(0, beforeFrames)),
+            afterFrames: min(lastFrame - frame, max(0, afterFrames))
+        )
+    }
+}
+
 struct FrameNote: Codable, Hashable, Identifiable {
     var frameIndex: Int
     /// Timestamp of the start of the frame, in seconds.
     var time: Double
     var comment: String = ""
     var annotations: [Annotation] = []
+    var context: FrameContext?
 
     var id: Int { frameIndex }
 
     var isEmpty: Bool {
-        annotations.isEmpty && comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        context?.isEmpty != false && annotations.isEmpty && comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Inclusive, even when one side runs up against the edge of the recording.
+    func contextRange(lastFrame: Int) -> ClosedRange<Int>? {
+        guard let bounds = context?.clamped(around: frameIndex, lastFrame: lastFrame), !bounds.isEmpty else { return nil }
+        return (frameIndex - bounds.beforeFrames)...(frameIndex + bounds.afterFrames)
     }
 }
 
-/// Autosaved working state for a video.
+/// A live or saved snapshot for the MCP helper, also readable from older autosaves.
 struct SessionFile: Codable {
     var version = 1
     var videoPath: String
     var frames: [FrameNote]
+    /// The saved project these markings belong to, if any.
+    var projectPath: String?
 }
 
 enum Timecode {

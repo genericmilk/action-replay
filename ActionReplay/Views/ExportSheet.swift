@@ -169,6 +169,17 @@ struct SettingsView: View {
             }
 
             MCPSettingsSection()
+
+            Section {
+                LabeledContent {
+                    Button("Clear All Data…", role: .destructive) { ProjectModel.shared.confirmAndResetAllData() }
+                } label: {
+                    Text("Clear all data and reset")
+                    Text("Deletes local session copies, recent files and settings. Videos and saved projects are kept.")
+                }
+            } header: {
+                Text("Data")
+            }
         }
         .formStyle(.grouped)
         .frame(width: 460)
@@ -203,7 +214,7 @@ struct MCPSettingsSection: View {
 
     var body: some View {
         Section {
-            Text("Let Claude Code, Codex, Cursor or any MCP client read your annotations and see the marked-up frames directly, without exporting.")
+            Text("Connected agents can see unsaved annotations while the project is open. After you close it, they can still read the last saved copy.")
                 .foregroundStyle(.secondary)
             LabeledContent("Server") {
                 Text(serverPath)

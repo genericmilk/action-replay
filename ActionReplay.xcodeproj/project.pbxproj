@@ -17,6 +17,7 @@
 		4622582811CA61D917E01978 /* AnnotationRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C81261A2779457EBDFA53F19 /* AnnotationRenderer.swift */; };
 		4B6F26EA2581B6288494F718 /* OrderedJSONEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 258289E3718366434123AE8D /* OrderedJSONEncoder.swift */; };
 		5F07B1D3DE91824963091E08 /* ProjectModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6263CB4C9984B23CE0FA4D40 /* ProjectModel.swift */; };
+		760AEA5D10A252E071F09070 /* ProjectFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FA98574F3A6A5354A50AD8B /* ProjectFile.swift */; };
 		8036D77B2099F032FAA67FEB /* Annotation.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEE2B1D51CABA0CCA43E7503 /* Annotation.swift */; };
 		8E3A9213B31391F80DA61B22 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2F9B89E6B1DF24952F57E213 /* Assets.xcassets */; };
 		8F2E6C37A506CAE37A9BBEFD /* TransportBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B43404FE03A78BED517540F /* TransportBar.swift */; };
@@ -24,6 +25,7 @@
 		B83285FB66E5427B5743F109 /* VideoInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5DC534B06D5EFA63709069 /* VideoInfo.swift */; };
 		C66535F4A067AE480A8CB124 /* Annotation.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEE2B1D51CABA0CCA43E7503 /* Annotation.swift */; };
 		D7F9B34C026A3FFD013E9075 /* ActionReplayApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58EE321B68828B52C38FE4A0 /* ActionReplayApp.swift */; };
+		D9309025C81CC83ED4160FFB /* LiveSessionServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B835E1F0C2DE05A46A55E1A /* LiveSessionServer.swift */; };
 		DC2E9E9F6F0610DB5CB4E429 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3514BA5341C58CCB21B7DF4C /* SidebarView.swift */; };
 		E41F9F4516E18EDC9640A67A /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9AE3C025D39D50EB985DB5B /* ContentView.swift */; };
 		EB52D7EE4B2792733F29DCFE /* InspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EB9E1298393ACCA2B16C672 /* InspectorView.swift */; };
@@ -58,12 +60,14 @@
 
 /* Begin PBXFileReference section */
 		0B43404FE03A78BED517540F /* TransportBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransportBar.swift; sourceTree = "<group>"; };
+		1B835E1F0C2DE05A46A55E1A /* LiveSessionServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveSessionServer.swift; sourceTree = "<group>"; };
 		258289E3718366434123AE8D /* OrderedJSONEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrderedJSONEncoder.swift; sourceTree = "<group>"; };
 		2F9B89E6B1DF24952F57E213 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		3514BA5341C58CCB21B7DF4C /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
 		4D5DC534B06D5EFA63709069 /* VideoInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoInfo.swift; sourceTree = "<group>"; };
 		58EE321B68828B52C38FE4A0 /* ActionReplayApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionReplayApp.swift; sourceTree = "<group>"; };
 		5B18258533391B94E4D885E5 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		5FA98574F3A6A5354A50AD8B /* ProjectFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectFile.swift; sourceTree = "<group>"; };
 		6263CB4C9984B23CE0FA4D40 /* ProjectModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectModel.swift; sourceTree = "<group>"; };
 		65F758C574F5AA3B3960D8AC /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		83F9138EF0293E5692BB0505 /* Exporter+Project.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Exporter+Project.swift"; sourceTree = "<group>"; };
@@ -86,6 +90,7 @@
 				EEE2B1D51CABA0CCA43E7503 /* Annotation.swift */,
 				9B5043ADCAE9D4E336EFBB8F /* Exporter.swift */,
 				83F9138EF0293E5692BB0505 /* Exporter+Project.swift */,
+				5FA98574F3A6A5354A50AD8B /* ProjectFile.swift */,
 				6263CB4C9984B23CE0FA4D40 /* ProjectModel.swift */,
 				4D5DC534B06D5EFA63709069 /* VideoInfo.swift */,
 			);
@@ -110,6 +115,7 @@
 			isa = PBXGroup;
 			children = (
 				8ADE535C356D031BDEA06933 /* AppKitBridges.swift */,
+				1B835E1F0C2DE05A46A55E1A /* LiveSessionServer.swift */,
 				258289E3718366434123AE8D /* OrderedJSONEncoder.swift */,
 			);
 			path = Support;
@@ -279,7 +285,9 @@
 				23AE2E51A8188B94159DE8D9 /* Exporter+Project.swift in Sources */,
 				0A75082AAF7B2456CAB0F981 /* Exporter.swift in Sources */,
 				EB52D7EE4B2792733F29DCFE /* InspectorView.swift in Sources */,
+				D9309025C81CC83ED4160FFB /* LiveSessionServer.swift in Sources */,
 				4B6F26EA2581B6288494F718 /* OrderedJSONEncoder.swift in Sources */,
+				760AEA5D10A252E071F09070 /* ProjectFile.swift in Sources */,
 				5F07B1D3DE91824963091E08 /* ProjectModel.swift in Sources */,
 				DC2E9E9F6F0610DB5CB4E429 /* SidebarView.swift in Sources */,
 				8F2E6C37A506CAE37A9BBEFD /* TransportBar.swift in Sources */,
@@ -370,7 +378,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				INFOPLIST_FILE = ActionReplay/Info.plist;
@@ -378,7 +386,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = app.actionreplay.ActionReplay;
 				PRODUCT_NAME = "Action Replay";
 				SDKROOT = macosx;
@@ -487,7 +495,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				INFOPLIST_FILE = ActionReplay/Info.plist;
@@ -495,7 +503,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = app.actionreplay.ActionReplay;
 				PRODUCT_NAME = "Action Replay";
 				SDKROOT = macosx;

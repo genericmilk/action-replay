@@ -9,7 +9,7 @@
 A native macOS app for marking up screen recordings frame by frame, so an AI agent can see *exactly* what went wrong,
 on which frame and where.
 
-[![Download](https://img.shields.io/badge/Download-Action%20Replay%201.0-7B61FF?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/genericmilk/action-replay/releases/latest/download/Action-Replay-1.0.dmg)
+[![Download](https://img.shields.io/badge/Download-Action%20Replay%201.1-7B61FF?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/genericmilk/action-replay/releases/latest/download/Action-Replay-1.1.dmg)
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black?logo=apple)
 ![Universal](https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-555)
@@ -31,7 +31,7 @@ with your marks drawn on. It can read them directly over MCP, or you can export 
 ```mermaid
 flowchart LR
     A["🎬 Screen recording"] --> B["Action Replay<br/>scrub · circle · comment"]
-    B -- "MCP (live)" --> C["🤖 Claude Code · Codex · Cursor…"]
+    B -- "MCP (live and saved)" --> C["🤖 Claude Code · Codex · Cursor…"]
     B -- "⌘E export" --> D["annotations.json<br/>+ annotated PNGs"]
     D --> C
 ```
@@ -42,9 +42,10 @@ flowchart LR
 - **Six markup tools.** Pen, arrow, circle, box, text and select. Hold ⇧ for perfect circles and squares and 45° arrows.
 - **Numbered badges.** Every mark gets a label that matches its entry in the JSON, so image and data line up.
 - **Comments and notes.** One comment per frame and a note per mark, written in the inspector.
+- **Frame context.** Include the lead-up and aftermath of a bug by setting the frames or seconds on each side of a note.
 - **Built-in MCP server.** Agents can list your sessions, read your markings and pull any frame as an image.
 - **Built for AI export.** Exports carry a self-describing JSON schema, full-resolution raw and annotated stills, and a Markdown summary.
-- **Autosave.** Close the app, come back tomorrow, and your marks are still there.
+- **Projects.** ⌘S saves your markup as a `.actionreplay` file. Reopen it later from the start screen or Finder.
 - **Quick share.** ⇧⌘C copies the annotated frame, ready to paste into any chat.
 
 ## Install
@@ -60,8 +61,10 @@ flowchart LR
 
 ## Connect your AI agent (MCP)
 
-Action Replay ships an [MCP](https://modelcontextprotocol.io) server inside the app bundle. It reads your autosaved
-sessions, so the app doesn't even need to be open.
+Action Replay ships an [MCP](https://modelcontextprotocol.io) server inside the app bundle. Connected agents can
+read the open project as you edit, including comments and markings you haven't saved. The server asks the editor
+for the current annotations on each request. Closing the project ends live access. Press ⌘S to keep a project
+and make its latest saved annotations available after you close it.
 
 **Claude Code**
 
@@ -85,13 +88,22 @@ You can also go to **Settings (⌘,) → AI Agents (MCP)** in the app, which cop
 
 | Tool | What it does |
 | --- | --- |
-| `list_sessions` | Lists the videos you've annotated, most recently edited first, with their marked frame numbers |
+| `list_sessions` | Lists annotated videos with the open project first, then saved sessions. Use `include_empty` to include unmarked videos |
 | `get_annotations` | Returns the full annotation JSON for a video; `include_images` attaches up to 8 annotated frames |
+| `get_frameset` | Returns a note’s context as chronological images with all comments and markings in the range |
 | `get_frame_image` | Returns any frame (by `frame` or `seconds`), annotated or raw, with its comment and mark descriptions |
 | `open_in_app` | Opens the video in Action Replay at a specific frame, so the agent can show you what it means |
 
-Every tool takes an optional `video` (a full path or just the file name). Without it, they use your most recently
-edited video, so for an agent "look at what I just marked up" *just works*.
+For tools that take a `video`, pass a full path or just the file name. Omit it to use the open video, even if
+you've cleared all its markings. If no video is open, the server uses the most recently saved video with annotations.
+
+For example, call `get_frameset` with `{"frame": 22}` using the `frameIndex` from `get_annotations`. The first
+content block lists the inclusive range, all notes in it and the image order (`imageFrames`). Each JPEG follows
+its frame number and timecode. Set `annotated` to `false` for clean images. A note without context returns one frame.
+
+For ranges longer than eight frames, the preview includes both ends and the original note. To see every frame,
+set `start_frame` to the returned `startFrame`, then use `nextStartFrame` until it’s absent. Keep `frame` set to the
+original note throughout.
 
 > **Tip:** Try: *"Use Action Replay to look at the bug I marked up and fix it."*
 
@@ -99,17 +111,34 @@ edited video, so for an agent "look at what I just marked up" *just works*.
 
 | Action | How |
 | --- | --- |
-| Open a video | ⌘O, drag a file onto the window, or *Open With → Action Replay* in Finder |
+| Open a video or project | ⌘O, *File → Open Recent*, drag a file onto the window, or *Open With → Action Replay* in Finder |
+| Start a new project | ⌘N picks a video; ⇧⌘N starts over on the video you have open |
+| Save a project | ⌘S (⇧⌘S to save a copy under a new name) |
 | Scrub | Two-finger swipe over the video or the filmstrip (left/up = forward) |
 | Step frames | ← / → (⇧ for 10 frames), or ⌥← / ⌥→ |
-| Play / pause | Space |
+| Play / pause | Space or ⌥Space (also works while typing a note) |
 | Tools | **V** select · **P** pen · **A** arrow · **C** circle · **R** box · **T** text |
 | Edit | Select tool to move, Delete to remove, ⌘Z / ⇧⌘Z to undo/redo. Picking a colour recolours the selected mark |
 | Jump between annotated frames | **[** and **]**, or click a frame in the sidebar |
+| Set frame context | In the inspector, choose **Frames** or **Seconds** under **Context** and adjust **Before** and **After** independently. **Reset** removes the range and keeps the comment and markings |
 | Export for AI | ⌘E |
 | Copy / save the current frame | ⇧⌘C / ⇧⌘E |
+| Clear all annotations and comments | *Clear All…* in the sidebar or *Frame → Clear All Annotated Frames…* (⌘Z to undo) |
+| Reset the app | *Action Replay → Clear All Data and Reset…*, also in Settings |
 
-Sessions are autosaved to `~/Library/Application Support/Action Replay/Sessions/`.
+The filmstrip highlights the selected ranges. Seconds round to the nearest frame and ranges stop at the ends
+of the recording. JSON and Markdown exports include the range. Still files cover only the annotated frames.
+
+Opening a video or starting a new project gives you a blank workspace, even if you’ve used the same file name
+before. Start annotating right away. Use ⌘S when you want to keep your work, or ⇧⌘S to save a separate version.
+Action Replay asks about unsaved changes before you switch files, close the window or quit.
+
+Open the `.actionreplay` file to resume a saved project. It contains your markup and a link to the recording,
+so keep the video too. If you move the recording, Action Replay finds it again or asks where it went.
+
+*Clear All Data and Reset…* clears recent files and settings and deletes the local session copies in
+`~/Library/Application Support/Action Replay/Sessions/`, including autosaves from earlier versions.
+It leaves your videos and saved projects intact.
 
 ## Export format
 
@@ -132,6 +161,7 @@ to the model. Then come the `video` metadata and one entry per annotated frame:
   "timestampSeconds": 0.7333,
   "timecode": "00:00:00.733",
   "comment": "Submit button slides right every frame; it should stay put.",
+  "context": { "startFrame": 16, "endFrame": 34, "beforeFrames": 6, "afterFrames": 12 },
   "stills": { "raw": "stills/frame-000022.png", "annotated": "stills/frame-000022-annotated.png" },
   "annotations": [
     {
@@ -163,7 +193,7 @@ Requires Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew inst
 
 ```sh
 ./scripts/build.sh          # → build/Action Replay.app (universal, ad-hoc signed)
-./scripts/build-dmg.sh      # → build/Action-Replay-1.0.dmg (builds the app too)
+./scripts/build-dmg.sh      # → build/Action-Replay-1.1.dmg (builds the app too)
 # or
 xcodegen generate && open ActionReplay.xcodeproj
 ```
